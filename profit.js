@@ -49,8 +49,12 @@
    *          materials: [{id, qty}], fee, note}  (the baked site data shape)
    * itemMap: {item_id: {name, image, limit, value}}
    * store:   OSRSPriceStore instance (resolve(itemId) -> per-side arrays or null)
+   * owned:   Set of item ids the player already owns (player stock) — their
+   *          acquisition cost is omitted (0) from every craft variant, and an
+   *          owned material with no GE price no longer blocks Craft Direct.
+   *          Frontend-only extension; the Python reference has no player stock.
    */
-  function evaluateRecipe(recipe, itemMap, store, mode = 'conservative', craftCosts = null, allCosts = null) {
+  function evaluateRecipe(recipe, itemMap, store, mode = 'conservative', craftCosts = null, allCosts = null, owned = null) {
     const prodInfo = itemMap[recipe.product.id];
     if (!prodInfo) return null;
     const prodRes = store.resolve(recipe.product.id);
@@ -80,18 +84,24 @@
       }
       const craftUnit = craftCosts && (m.id in craftCosts) ? pyRound(craftCosts[m.id]) : null;
       const allUnit = allCosts && (m.id in allCosts) ? pyRound(allCosts[m.id]) : null;
+      // player stock: owned materials cost nothing to acquire
+      const ownedFree = !!(owned && owned.has(m.id));
       // direct: the material is always bought at the GE price; a material
-      // with no price cannot be bought, killing the whole option
-      if (buyPrice !== null) {
-        costDirect += buyPrice * m.qty;
+      // with no price cannot be bought, killing the whole option (owned
+      // materials are exempt — the player already has them)
+      if (ownedFree || buyPrice !== null) {
+        if (!ownedFree) costDirect += buyPrice * m.qty;
         directKnown = true;
       } else {
         directIncomplete = true;
       }
       // cheapest acquisition for this material: buy at GE price, or craft it if
       // that is cheaper; a material with neither leaves the cost incomplete
+      // (owned materials are always free)
       let chosen;
-      if (craftUnit !== null && (buyPrice === null || craftUnit < buyPrice)) {
+      if (ownedFree) {
+        chosen = 0;
+      } else if (craftUnit !== null && (buyPrice === null || craftUnit < buyPrice)) {
         chosen = craftUnit;
       } else if (buyPrice !== null) {
         chosen = buyPrice;
@@ -104,9 +114,12 @@
         costKnown = true;
       }
       // craft-all: always craft craftable materials (even when buying is
-      // cheaper — that is the scenario being priced); buy the rest
+      // cheaper — that is the scenario being priced); buy the rest (owned
+      // materials are always free)
       let chosenAll;
-      if (allUnit !== null) {
+      if (ownedFree) {
+        chosenAll = 0;
+      } else if (allUnit !== null) {
         chosenAll = allUnit;
       } else if (buyPrice !== null) {
         chosenAll = buyPrice;
@@ -130,6 +143,9 @@
         sell: matSell,
         sell_tax: matSell == null ? 0 : geTax(matSell),
         craft: craftUnit,
+        // owned flag only when true: keeps rows byte-identical to the Python
+        // reference for the parity harness (fixtures have no player stock)
+        ...(ownedFree ? { owned: true } : {}),
       });
       if (buyVol !== null) {
         // how many crafts per 5m does this material's buy-side volume support?
@@ -240,7 +256,7 @@
    * converges; the sweep cap just bounds pathological recipe cycles. Keep in
    * lockstep with backend/profit.py (parity_check.cjs verifies over fixtures).
    */
-  function evaluateAll(recipes, itemMap, store, mode = 'conservative') {
+  function evaluateAll(recipes, itemMap, store, mode = 'conservative', owned = null) {
     const materialIds = new Set();
     for (const r of recipes) for (const m of r.materials) materialIds.add(m.id);
     const craftCosts = {};
@@ -251,7 +267,7 @@
       for (const r of recipes) {
         const pid = r.product.id;
         if (!materialIds.has(pid)) continue;
-        const row = evaluateRecipe(r, itemMap, store, mode, craftCosts, allCosts);
+        const row = evaluateRecipe(r, itemMap, store, mode, craftCosts, allCosts, owned);
         if (!row || row.product.qty < 1) continue;
         for (const [key, costs] of [['cost', craftCosts], ['cost_all', allCosts]]) {
           if (row[key] === null) continue;
@@ -267,7 +283,7 @@
     const rows = [];
     let skippedNoPrice = 0;
     for (const r of recipes) {
-      const row = evaluateRecipe(r, itemMap, store, mode, craftCosts, allCosts);
+      const row = evaluateRecipe(r, itemMap, store, mode, craftCosts, allCosts, owned);
       if (!row) { skippedNoPrice++; continue; }
       rows.push(row);
     }

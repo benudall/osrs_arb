@@ -11,6 +11,7 @@ const state = {
   routes: ['ge', 'ha', 'la'],  // visible route (sell) column groups
   filterLevels: true,
   liquidGp: '',
+  stock: [],  // item ids the player already owns — their costs are omitted from craft prices
   search: '',
   searchMaterials: false,
 };
@@ -96,6 +97,9 @@ function loadState() {
   delete state.playerName;
   // old 'acq' was a row filter (better option); replaced by the In column toggle
   delete state.acq;
+  // player stock: array of owned item ids
+  if (!Array.isArray(state.stock)) state.stock = [];
+  state.stock = [...new Set(state.stock.map(Number).filter(Number.isFinite))];
   if (!Array.isArray(state.ins)) state.ins = ['direct', 'mix', 'all', 'buy'];
   // the old single 'craft' In option split into the direct/mix/all craft columns;
   // 'imm' (briefly 'Craft Immediate') renamed to 'direct'
@@ -229,7 +233,8 @@ function applyFilters() {
 // re-evaluate all recipes against the current price store (no network)
 function loadData() {
   if (!recipesData.length) return;
-  const { rows: evaluated } = OSRSProfit.evaluateAll(recipesData, items, store, 'conservative');
+  const ownedSet = new Set(state.stock);
+  const { rows: evaluated } = OSRSProfit.evaluateAll(recipesData, items, store, 'conservative', ownedSet);
   allRows = evaluated;
   // product item id -> the evaluated row behind its cheapest per-unit craft cost
   // (same recipe the Craft column's material prices come from); lets the detail
@@ -567,21 +572,24 @@ function detailHtml(r) {
   const matRow = (node, depth) => {
     const m = node.mat;
     const isParent = node.children.length > 0;
+    const ownedFree = !!m.owned;
     const hasCraft = m.craft !== null && m.craft !== undefined;
-    const craftHigher = hasCraft && m.price !== null && m.price !== undefined && m.craft > m.price;
-    const craftChosen = hasCraft && (m.price == null || m.craft < m.price);
-    const chosen = craftChosen ? m.craft : m.price;
-    const dominated = node.parentPrice != null && chosen != null && chosen > node.parentPrice;
-    const strikeCraft = (hasCraft && craftHigher) || (dominated && craftChosen);
-    const strikeBuy = (hasCraft && !craftHigher) || (dominated && !craftChosen);
+    const craftHigher = !ownedFree && hasCraft && m.price !== null && m.price !== undefined && m.craft > m.price;
+    const craftChosen = !ownedFree && hasCraft && (m.price == null || m.craft < m.price);
+    const chosen = ownedFree ? 0 : craftChosen ? m.craft : m.price;
+    const dominated = !ownedFree && node.parentPrice != null && chosen != null && chosen > node.parentPrice;
+    const strikeCraft = ownedFree || (hasCraft && craftHigher) || (dominated && craftChosen);
+    const strikeBuy = ownedFree || (hasCraft && !craftHigher) || (dominated && !craftChosen);
     let tip = '';
-    if (isParent) {
+    if (ownedFree) {
+      tip = ' title="Owned — cost omitted from craft prices"';
+    } else if (isParent) {
       tip = ` title="Crafted: ${esc(node.sub.materials.map((sm) => `${sm.qty}× ${sm.name}`).join(' + '))} → ${node.sub.product.qty}× ${esc(m.name)} (per craft) — total of the rows above"`;
     } else if (dominated) {
       tip = ` title="${fmt(chosen)} gp — more expensive than ${esc(node.parentName)} (${fmt(node.parentPrice)} gp)"`;
     }
     const cls = depth === 0 ? ` class="hl${isParent ? ' totals' : ''}"` : isParent ? ' class="totals"' : '';
-    return `<tr${cls}><td${indent(depth)}${tip}>${matName(m)}</td>` +
+    return `<tr${cls}><td${indent(depth)}${tip}>${matName(m)}${ownedFree ? ' <span class="owned-badge" title="Owned — cost omitted from craft prices">✓ owned</span>' : ''}</td>` +
       `<td>${val(m.craft, strikeCraft)}</td>` +
       `<td>${val(hasCraft ? m.craft * m.qty : null, strikeCraft)}</td>` +
       `<td>${val(m.price, strikeBuy)}</td>` +
@@ -627,10 +635,12 @@ function detailHtml(r) {
     let matsBuyTotal = 0;
     let matsCraftTotal = 0;
     for (const m of r.materials) {
-      // struck = the more expensive acquisition (excluded from the totals)
+      // struck = the more expensive acquisition (excluded from the totals);
+      // owned materials contribute nothing, so both their options are struck
+      const ownedFree = !!m.owned;
       const hasCraft = m.craft !== null && m.craft !== undefined;
-      const craftStruck = hasCraft && m.craft > m.price;
-      const buyStruck = hasCraft && !craftStruck; // buy struck when craft is the cheaper pick
+      const craftStruck = ownedFree || (hasCraft && m.craft > m.price);
+      const buyStruck = ownedFree || (hasCraft && !craftStruck); // buy struck when craft is the cheaper pick
       if (!buyStruck && m.price != null) matsBuyTotal += m.price * m.qty;        // buy total: only non-struck buy options
       if (hasCraft && !craftStruck && m.craft != null) matsCraftTotal += m.craft * m.qty;  // craft total: only non-struck craft options
     }
@@ -693,24 +703,31 @@ function renderTable() {
     }
     tr.append(tdP);
 
-    // materials — show cheapest acquisition per material (buy, or craft if cheaper)
+    // materials — show cheapest acquisition per material (buy, or craft if
+    // cheaper; owned materials are free and marked with ✓)
     const matDesc = (m) => {
+      if (m.owned) return { eff: 0, crafted: false, owned: true };
       const crafted = m.craft !== null && m.craft < m.price;
       const eff = crafted ? m.craft : m.price;
-      return { eff, crafted };
+      return { eff, crafted, owned: false };
     };
     const tdM = document.createElement('td');
     tdM.innerHTML = r.materials
       .map((m) => {
-        const { eff, crafted } = matDesc(m);
+        const { eff, crafted, owned } = matDesc(m);
         const qty = m.qty > 1 ? m.qty + '× ' : '';
-        return `<div class="material-item"><span class="material-qty">${qty}</span>${itemLinks(m.id, m.name, m.image_url)}<small> (${fmt(eff)})</small></div>`;
+        const price = owned
+          ? '<small class="owned-free" title="Owned — cost omitted from craft prices"> (0 ✓)</small>'
+          : `<small> (${fmt(eff)})</small>`;
+        return `<div class="material-item"${owned ? ' title="Owned — cost omitted from craft prices"' : ''}><span class="material-qty">${qty}</span>${itemLinks(m.id, m.name, m.image_url)}${price}</div>`;
       })
       .join('') + (r.fee > 0 ? `<div class="material-fee"><small> +${fmt(r.fee)} fee</small></div>` : '');
     tdM.title = r.materials
       .map((m) => {
-        const { eff, crafted } = matDesc(m);
-        return `${m.qty}x ${m.name} @ ${fmt(eff)} gp${crafted ? ' (crafted, cheaper than buying)' : ''}`;
+        const { eff, crafted, owned } = matDesc(m);
+        return owned
+          ? `${m.qty}x ${m.name} @ 0 gp (owned — cost omitted)`
+          : `${m.qty}x ${m.name} @ ${fmt(eff)} gp${crafted ? ' (crafted, cheaper than buying)' : ''}`;
       }).join('\n');
     tr.append(tdM);
 
@@ -873,6 +890,99 @@ function renderTable() {
   }
 }
 
+// ---------- player stock (owned items) ----------
+
+let acItems = [];
+let acIndex = 0;
+
+function hideAc() {
+  acItems = [];
+  acIndex = 0;
+  $('stockAc').hidden = true;
+}
+
+function renderAc() {
+  const box = $('stockAc');
+  if (!acItems.length) { box.hidden = true; box.replaceChildren(); return; }
+  box.replaceChildren(...acItems.map((it, i) => {
+    const opt = document.createElement('div');
+    opt.className = 'stock-opt' + (i === acIndex ? ' active' : '');
+    if (it.image) {
+      const img = document.createElement('img');
+      img.src = it.image;
+      img.alt = '';
+      opt.append(img);
+    }
+    opt.append(document.createTextNode(it.name));
+    // pointerdown + preventDefault: pick without blurring the input
+    opt.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      addStockItem(it.id);
+      hideAc();
+      $('stockSearch').value = '';
+      $('stockSearch').focus();
+    });
+    return opt;
+  }));
+  box.hidden = false;
+}
+
+function renderAcMatches(q) {
+  const starts = [], includes = [];
+  for (const [idStr, info] of Object.entries(items)) {
+    const id = Number(idStr);
+    if (state.stock.includes(id)) continue; // already picked
+    const name = info.name.toLowerCase();
+    if (name.startsWith(q)) starts.push({ id, name: info.name, image: info.image });
+    else if (name.includes(q)) includes.push({ id, name: info.name, image: info.image });
+  }
+  acItems = [...starts, ...includes].slice(0, 12);
+  acIndex = 0;
+  renderAc();
+}
+
+function addStockItem(id) {
+  id = Number(id);
+  if (!Number.isFinite(id) || state.stock.includes(id)) return;
+  state.stock.push(id);
+  saveState();
+  renderStockPips();
+  scheduleLoad(); // re-evaluate with the owned set
+}
+
+function removeStockItem(id) {
+  state.stock = state.stock.filter((x) => x !== Number(id));
+  saveState();
+  renderStockPips();
+  scheduleLoad();
+}
+
+function renderStockPips() {
+  const wrap = $('stockPips');
+  wrap.replaceChildren();
+  for (const id of state.stock) {
+    const info = items[id];
+    const pip = document.createElement('span');
+    pip.className = 'stock-pip';
+    if (info && info.image) {
+      const img = document.createElement('img');
+      img.src = info.image;
+      img.alt = '';
+      pip.append(img);
+    }
+    pip.append(document.createTextNode(info ? info.name : `Item ${id}`));
+    const x = document.createElement('button');
+    x.className = 'pip-x';
+    x.type = 'button';
+    x.textContent = '×';
+    x.title = 'Remove from stock';
+    x.addEventListener('click', () => removeStockItem(id));
+    pip.append(x);
+    wrap.append(pip);
+  }
+  wrap.hidden = !state.stock.length;
+}
+
 // ---------- events ----------
 
 $('thead').addEventListener('click', (e) => {
@@ -920,6 +1030,34 @@ $('filterLevels').addEventListener('change', (e) => { state.filterLevels = e.tar
 $('liquidGp').addEventListener('input', (e) => { state.liquidGp = e.target.value; saveState(); scheduleLoad(); });
 $('search').addEventListener('input', (e) => { state.search = e.target.value; saveState(); scheduleLoad(); });
 $('searchMaterials').addEventListener('change', (e) => { state.searchMaterials = e.target.checked; saveState(); scheduleLoad(); });
+$('stockSearch').addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  if (!q) { hideAc(); return; }
+  renderAcMatches(q);
+});
+$('stockSearch').addEventListener('keydown', (e) => {
+  if ($('stockAc').hidden) return;
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    acIndex = (acIndex + 1) % acItems.length;
+    renderAc();
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    acIndex = (acIndex - 1 + acItems.length) % acItems.length;
+    renderAc();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const it = acItems[acIndex];
+    if (it) {
+      addStockItem(it.id);
+      hideAc();
+      e.target.value = '';
+    }
+  } else if (e.key === 'Escape') {
+    hideAc();
+  }
+});
+$('stockSearch').addEventListener('blur', () => setTimeout(hideAc, 150));
 $('refresh').addEventListener('click', () => pollPrices(true));
 
 // ---------- init ----------
@@ -956,6 +1094,7 @@ async function init() {
     $('errorBanner').textContent = `could not load baked data (data/items.json + data/recipes/): ${e.message}`;
     $('errorBanner').hidden = false;
   }
+  renderStockPips(); // names/images once items are loaded (fallback ids before)
   renderHead();
   loadData(); // empty price store -> rows appear after the first poll
   await pollPrices(true);

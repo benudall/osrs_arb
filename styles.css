@@ -22,7 +22,7 @@ body {
   font-size: 14px;
 }
 
-.app { margin: 0 auto; padding: 8px; }
+.app { margin: 0 auto; padding: 4px; }
 
 header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
 h1 { font-size: 20px; margin: 0; }
@@ -33,7 +33,7 @@ h2 { font-size: 14px; margin: 0; }
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 12px;
+  padding: 4px;
   margin-bottom: 12px;
 }
 .panel-cols { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
@@ -87,6 +87,80 @@ button:disabled { opacity: 0.5; cursor: default; }
 .liquid-hint { font-size: 11px; }
 .liquid-label input[type='number'] { width: 140px; }
 .controls input[type='text'], .controls input[type='search'] { width: 220px; }
+
+/* player stock: owned-item autocomplete + dismissible pips */
+.stock-picker { margin-top: 8px; }
+.stock-picker label { position: relative; }
+.stock-picker input[type='text'] { width: 200px; }
+.stock-ac {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 30;
+  width: max-content;
+  min-width: 200px;
+  max-width: 300px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+.stock-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stock-opt:hover, .stock-opt.active { background: #20232e; }
+.stock-opt img { width: 16px; height: 16px; flex-shrink: 0; }
+/* pips expand downwards: vertical stack in normal flow — each new pip appends
+   below the previous and the panel grows downwards. [hidden] must out-rank the
+   author display:flex (author styles beat the UA [hidden] rule) */
+.stock-pips {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.stock-pips[hidden] { display: none; }
+.stock-pip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 2px 4px 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.stock-pip img { width: 16px; height: 16px; }
+.stock-pip .pip-x {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0 3px;
+  cursor: pointer;
+  line-height: 1;
+}
+.stock-pip .pip-x:hover { color: var(--neg); }
+.owned-free { color: var(--pos); }
+.owned-badge {
+  color: var(--pos);
+  font-size: 11px;
+  margin-left: 4px;
+  cursor: help;
+  white-space: nowrap;
+}
 
 .recipe-table {
   width: 100%;

@@ -22,11 +22,19 @@
           <div id="levels" class="level-grid"></div>
         </div>
         <div class="liquid-side">
-          <h2>Liquid gp</h2>
+          <h2>Player stock</h2>
           <label class="liquid-label" title="Used to estimate how many can be crafted (Max Net column).">
-            <span class="liquid-hint">for materials</span>
+            <span class="liquid-hint">Liquid gp</span>
             <input id="liquidGp" type="number" min="0" step="1" placeholder="e.g. 1000000" />
           </label>
+          <div class="stock-picker">
+            <label class="liquid-label" title="Items you already own — their costs are omitted from every craft price (Craft Direct/Mix/All, the Materials column and the nets derived from them).">
+              <span class="liquid-hint">Materials</span>
+              <input id="stockSearch" type="text" placeholder="Add item…" autocomplete="off" />
+              <div id="stockAc" class="stock-ac" hidden></div>
+            </label>
+            <div id="stockPips" class="stock-pips" hidden></div>
+          </div>
         </div>
         <div class="filters-side">
           <h2>Filters</h2>

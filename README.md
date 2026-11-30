@@ -106,6 +106,10 @@ whenever the math or the baked data changes, and commit the refreshed fixtures.
     buying them would be cheaper — that is the scenario priced).
 - GE tax 2% (exempt < 50 gp, cap 5 m/item) — `backend/config.py` and mirrored in `profit.js`.
 - Buy limits cap real profit: `count` column = max crafts per 4 h, `net_4h` in row detail.
+- Player stock (panel): items you already own, picked via autocomplete and shown as
+  dismissible pips. Their material costs are omitted from every craft price (Craft
+  Direct/Mix/All, the Materials column and the nets derived from them); an owned material
+  with no GE price no longer blocks Craft Direct. Persisted in localStorage.
 - Row detail expands materials that are themselves products of recipes: each
   craftable material's own recipe opens recursively in column blocks to its left
   ("← made from"), with the material's cells spanning its expansion; sub-blocks
